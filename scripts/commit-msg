@@ -1,0 +1,91 @@
+#!/bin/sh
+# commit-msg hook — normalizes commit messages
+#
+# Actions:
+#   1. Strip Co-Authored-By lines referencing AI tools
+#   2. Capitalize the first letter of the subject (after any [PREFIX])
+#   3. Remove trailing period from subject line
+#   4. Trim trailing whitespace from all lines
+#   5. Warn if an sgco repo commit lacks a [TICKET-XXX] or [Quick] prefix
+
+MSG_FILE="$1"
+
+# --- helpers ---------------------------------------------------------------
+
+tmp_file() {
+    mktemp "${TMPDIR:-/tmp}/commit-msg-hook.XXXXXX"
+}
+
+# Uppercase a single character (portable, no \U needed)
+upper_char() {
+    printf '%s' "$1" | tr '[:lower:]' '[:upper:]'
+}
+
+# --- 1. Strip AI attribution lines ----------------------------------------
+# Remove Co-Authored-By lines that reference AI/Claude/ChatGPT/Anthropic/Copilot
+TMP=$(tmp_file)
+grep -v -i -E '^[[:space:]]*Co-Authored-By:.*\b(Claude|ChatGPT|Anthropic|AI|Copilot|noreply@anthropic\.com|noreply@openai\.com|github-actions)\b' "$MSG_FILE" > "$TMP" || true
+mv "$TMP" "$MSG_FILE"
+
+# --- 2-4. Process each line -----------------------------------------------
+TMP=$(tmp_file)
+line_num=0
+while IFS= read -r line || [ -n "$line" ]; do
+    line_num=$((line_num + 1))
+
+    # 4. Trim trailing whitespace from every line
+    line=$(printf '%s' "$line" | sed 's/[[:space:]]*$//')
+
+    if [ "$line_num" -eq 1 ]; then
+        # 3. Remove trailing period from subject line
+        line=$(printf '%s' "$line" | sed 's/\.$//')
+
+        # 2. Capitalize the first letter after any [PREFIX] block(s)
+        #    E.g. "[HCCR-121] fix bug" → "[HCCR-121] Fix bug"
+        #    or   "fix bug"            → "Fix bug"
+        case "$line" in
+            \[*)
+                # Extract prefix portion (everything up to and including last "] ")
+                prefix=$(printf '%s' "$line" | sed -E 's/^((\[[^]]*\][[:space:]]*)+).*/\1/')
+                rest=$(printf '%s' "$line" | sed -E 's/^(\[[^]]*\][[:space:]]*)+//')
+                if [ -n "$rest" ]; then
+                    first_char=$(printf '%s' "$rest" | cut -c1)
+                    remainder=$(printf '%s' "$rest" | cut -c2-)
+                    first_upper=$(upper_char "$first_char")
+                    line="${prefix}${first_upper}${remainder}"
+                fi
+                ;;
+            *)
+                if [ -n "$line" ]; then
+                    first_char=$(printf '%s' "$line" | cut -c1)
+                    remainder=$(printf '%s' "$line" | cut -c2-)
+                    first_upper=$(upper_char "$first_char")
+                    line="${first_upper}${remainder}"
+                fi
+                ;;
+        esac
+    fi
+
+    printf '%s\n' "$line"
+done < "$MSG_FILE" > "$TMP"
+
+mv "$TMP" "$MSG_FILE"
+
+# --- 5. Warn on sgco repos without ticket prefix --------------------------
+# Detect if the repo path contains /sgco/
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
+case "$REPO_ROOT" in
+    */sgco/*)
+        SUBJECT=$(head -1 "$MSG_FILE")
+        case "$SUBJECT" in
+            \[*\]*)
+                # Has a [PREFIX] — OK
+                ;;
+            *)
+                echo "WARNING: sgco repo commit missing [TICKET-XXX] or [Quick] prefix in subject line." >&2
+                ;;
+        esac
+        ;;
+esac
+
+exit 0
