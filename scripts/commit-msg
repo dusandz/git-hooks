@@ -31,7 +31,14 @@ case "$SUBJECT" in
 esac
 
 # --- 1. Strip AI attribution lines ----------------------------------------
-# Remove Co-Authored-By lines referencing AI/Claude/ChatGPT/Anthropic/Copilot
+# Regex explanation:
+#   ^[[:space:]]*Co-Authored-By:  — match the trailer at any indentation level
+#   .*\b(Claude|...|github-actions)\b — anywhere after the colon, match known AI
+#     tool names (Claude, ChatGPT, Copilot), vendor names (Anthropic), the generic
+#     keyword "AI", or noreply addresses used by Anthropic/OpenAI bots.
+#   -i flag makes it case-insensitive; -v inverts to keep non-matching lines.
+#   "|| true" prevents grep from returning exit code 1 when ALL lines match
+#   (i.e., the message is entirely Co-Authored-By lines — unlikely but safe).
 TMP=$(tmp_file)
 grep -v -i -E '^[[:space:]]*Co-Authored-By:.*\b(Claude|ChatGPT|Anthropic|AI|Copilot|noreply@anthropic\.com|noreply@openai\.com|github-actions)\b' "$MSG_FILE" > "$TMP" || true
 mv "$TMP" "$MSG_FILE"
